@@ -1,118 +1,42 @@
-# Airflow Marketing Data Ops
+# Paid media reporting with Airflow and Streamlit
 
-I built this as a small but realistic marketing data ops project: an Airflow-style pipeline, a normalized paid media table, and a Streamlit dashboard that uses the same real Kaggle Global Ads Performance dataset as my React dashboard.
+I built a daily pipeline for six paid media exports and a Streamlit app for checking the results. The pipeline runs as a Python script or as an Airflow DAG. Both use the same [validation rules](marketing_data_ops/validation.py) and [transformations](marketing_data_ops/transform.py).
 
-The main idea is simple: take campaign data from paid media platforms, clean it into one analytics-ready table, and make the dashboard easy to use for quick performance checks.
+**To see the pipeline output in the dashboard, select “Portfolio multi-platform sample” in the sidebar.** The app opens on a separate public dataset so you can explore it before running a job.
 
-## What Is Inside
+## Run it locally
 
-- Airflow DAG for a daily marketing campaign workflow
-- Reusable Python pipeline code for validation and normalization
-- Streamlit dashboard for campaign performance analysis
-- Real Kaggle-backed dashboard data for Google Ads, Meta, and TikTok
-- Local portfolio sample data for the Airflow pipeline demo
-- Tests for the pipeline and dashboard data loading
+Use Python 3.11 from the repository root. The local script runs without an Airflow scheduler.
 
-## Dashboard
-
-The Streamlit dashboard defaults to:
-
-```text
-data/public/global_ads_performance_daily.csv
-```
-
-That file is normalized from:
-
-```text
-data/public/raw_global_ads_performance_dataset.csv
-```
-
-It matches the Kaggle dataset used in my React dashboard branch, so the headline stats line up across both apps:
-
-- Total spend
-- Conversions
-- CPA
-- CTR
-- CPC
-- Revenue
-- ROAS
-
-The dashboard also includes filters for date range, platform, campaign, source/medium, country, and industry.
-
-## Project Layout
-
-```text
-airflow-marketing-data-ops/
-  dags/                         Airflow DAG
-  marketing_data_ops/           Pipeline package
-  data/raw/                     Portfolio sample extracts
-  data/public/                  Kaggle dashboard dataset
-  dashboard/app.py              Streamlit dashboard
-  config/pipeline.yml           Validation and freshness rules
-  scripts/                      Local pipeline helpers
-  tests/                        Pipeline and dashboard tests
-  docker-compose.yml            Local Airflow option
-```
-
-## Run It Locally
-
-Install dependencies:
-
-```bash
-python -m venv .venv
+```sh
+python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-Run the local pipeline sample:
-
-```bash
+python -m pip install -r requirements.txt
 python scripts/run_pipeline.py
-```
-
-Open the dashboard:
-
-```bash
 streamlit run dashboard/app.py
 ```
 
-Run tests:
+| Dashboard selection | Data behind it |
+| --- | --- |
+| Kaggle global ads performance | [Global Ads Performance](data/public/global_ads_performance_daily.csv) for Google Ads, Meta and TikTok. I use this dataset in my [React dashboard](https://github.com/yyzquwu/marketing-analytics-dashboard) too. |
+| Portfolio multi-platform sample | `output/unified_campaign_daily.csv`, built from the [sample extracts](data/raw/) for Google Ads, Meta, TikTok, YouTube, Microsoft Ads and Other. |
 
-```bash
-pytest
-```
+Try narrowing the date range and choosing one platform to compare spend, conversions and cost per acquisition. The public data includes revenue for calculating return on ad spend. The pipeline sample has delivery and conversion metrics only. You can upload a CSV in the unified format or download the filtered rows.
 
-## Airflow Demo
+## What happens during a run
 
-To run the Airflow version locally:
+1. **Read and validate.** Each source must have rows, the required columns and valid dates. The job checks designated metrics for negative values and the latest date in each file for freshness.
+2. **Normalize.** I convert Google Ads and YouTube spend from micros and map fields like Meta's `actions_purchase` and TikTok's `conversion` to `conversions`. For example, `2741784906` micros in the [Google sample](data/raw/google_ads/campaign_daily.csv) becomes $2,741.78.
+3. **Aggregate and write.** The job sums impressions, clicks, spend and conversions by date, source, account, campaign ID and campaign name. It computes CTR, CPC and CPA from those totals and writes the CSV. A zero denominator produces zero in this sample.
 
-```bash
+The [configuration](config/pipeline.yml) allows a two-day lag relative to **May 18, 2025**. I fixed the reference date so the historical sample stays reproducible. Update it when testing newer extracts. On a failed run, look in `output/incidents/` for the task and error details.
+
+## Run the DAG
+
+```sh
 docker compose up
 ```
 
-Then open `http://localhost:8080` and trigger the `marketing_campaign_daily` DAG.
+Open [local Airflow](http://localhost:8080), sign in using the standalone credentials from the logs, and trigger [`marketing_campaign_daily`](dags/marketing_campaign_daily.py). It runs daily with catchup disabled. The DAG passes the sample records between tasks as JSON. For larger exports, I’d pass paths to staged files instead.
 
-The DAG reads sample extracts from `data/raw/`, validates them, and writes the unified output to:
-
-```text
-output/unified_campaign_daily.csv
-```
-
-## Data Model
-
-The dashboard and pipeline use a daily campaign grain.
-
-| Column | Meaning |
-| --- | --- |
-| `date` | Campaign performance date |
-| `source` / `source_label` | Platform, like Google Ads, Meta, or TikTok |
-| `campaign_id` / `campaign_name` | Campaign identifiers |
-| `segment` | Country or reporting segment |
-| `impressions`, `clicks`, `spend`, `conversions`, `revenue` | Core performance metrics |
-| `ctr`, `cpc`, `cpa`, `roas` | Derived performance metrics |
-
-## Why I Made This
-
-I wanted this repo to feel like the kind of marketing analytics work I would actually hand to a team: clear data contracts, simple validation, useful failure notes, and a dashboard that tells the same story as the underlying dataset.
-
-It is intentionally compact, but the pieces are separated the way I would separate them in a real workflow: orchestration, transformation, validation, dashboarding, and documentation.
+Run `python -m pytest` from the repository root to check the pipeline and dashboard data loading.
